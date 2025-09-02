@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
@@ -15,6 +16,10 @@ type loginResp struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
 	ExpiresIn    int64  `json:"expires_in"`
+}
+
+type me struct {
+	UserID string `json:"user_id"`
 }
 
 // Login authenticates the user with the server, saves the received
@@ -44,27 +49,14 @@ func Login(serverURL string) error {
 		return err
 	}
 
-	var tokens loginResp
-	if err := cl.DoJSON(http.MethodPost, "/login",
-		map[string]string{"email": *email, "password": pw},
-		&tokens,
-	); err != nil {
-		return fmt.Errorf("login failed: %w", err)
-	}
-	if tokens.AccessToken == "" {
-		return fmt.Errorf("empty access_token")
+	tokens, tokenErr := getTokens(cl, email, &pw)
+	if tokenErr != nil {
+		return tokenErr
 	}
 
-	// get user_id
-	var me struct {
-		UserID string `json:"user_id"`
-	}
-	_ = cl.DoJSON(http.MethodGet, "/me", nil, &me)
-
-	if me.UserID == "" {
-		if sub := parseSubFromJWT(tokens.AccessToken); sub != "" {
-			me.UserID = sub
-		}
+	user, userErr := getUser(cl, tokens)
+	if userErr != nil {
+		return userErr
 	}
 
 	// save localcfg
@@ -73,11 +65,37 @@ func Login(serverURL string) error {
 		return err
 	}
 	cfg.ServerURL = strings.TrimRight(serverURL, "/")
-	localcfg.SetTokens(cfg, tokens.AccessToken, tokens.RefreshToken, me.UserID)
+	localcfg.SetTokens(cfg, tokens.AccessToken, tokens.RefreshToken, user.UserID)
 	if err := localcfg.Save(cfg); err != nil {
 		return fmt.Errorf("save config: %w", err)
 	}
 
 	fmt.Println("Logged in. Tokens saved to config.")
 	return nil
+}
+
+func getUser(cl *httpx.Client, tokens *loginResp) (*me, error) {
+	var user me
+	_ = cl.DoJSON(http.MethodGet, "/me", nil, &user)
+
+	if user.UserID == "" {
+		if sub := parseSubFromJWT(tokens.AccessToken); sub != "" {
+			user.UserID = sub
+		}
+	}
+	return &user, nil
+}
+
+func getTokens(cl *httpx.Client, email *string, pw *string) (*loginResp, error) {
+	var tokens loginResp
+	if err := cl.DoJSON(http.MethodPost, "/login",
+		map[string]string{"email": *email, "password": *pw},
+		&tokens,
+	); err != nil {
+		return nil, errors.Join(errors.New("login failed: "), err)
+	}
+	if tokens.AccessToken == "" {
+		return nil, errors.New("empty access_token")
+	}
+	return &tokens, nil
 }

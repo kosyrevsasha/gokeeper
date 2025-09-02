@@ -13,7 +13,7 @@ func Rm(serverURL, id string) error {
 	if err != nil {
 		return err
 	}
-	return cl.DoJSON(http.MethodPut, "/items/"+id, cl, nil)
+	return cl.DoJSON(http.MethodDelete, "/items/"+id, nil, nil)
 	fmt.Println("Deleted.")
 	return nil
 }
